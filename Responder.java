@@ -1,5 +1,6 @@
 import java.io.*;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 
@@ -25,6 +26,7 @@ public class Responder
     private ArrayList<String> defaultResponses;
     // The name of the file containing the default responses.
     private static final String FILE_OF_DEFAULT_RESPONSES = "default.txt";
+    private static final String FILE_OF_RESPONSES = "responses.txt";
     private Random randomGenerator;
 
     /**
@@ -61,58 +63,48 @@ public class Responder
         return pickDefaultResponse();
     }
 
-    /**
-     * Enter all the known keywords and their associated responses
-     * into our response map.
-     */
-    private void fillResponseMap()
-    {
-        responseMap.put("crash", 
-                        "Well, it never crashes on our system. It must have something\n" +
-                        "to do with your system. Tell me more about your configuration.");
-        responseMap.put("crashes", 
-                        "Well, it never crashes on our system. It must have something\n" +
-                        "to do with your system. Tell me more about your configuration.");
-        responseMap.put("slow", 
-                        "I think this has to do with your hardware. Upgrading your processor\n" +
-                        "should solve all performance problems. Have you got a problem with\n" +
-                        "our software?");
-        responseMap.put("performance", 
-                        "Performance was quite adequate in all our tests. Are you running\n" +
-                        "any other processes in the background?");
-        responseMap.put("bug", 
-                        "Well, you know, all software has some bugs. But our software engineers\n" +
-                        "are working very hard to fix them. Can you describe the problem a bit\n" +
-                        "further?");
-        responseMap.put("buggy", 
-                        "Well, you know, all software has some bugs. But our software engineers\n" +
-                        "are working very hard to fix them. Can you describe the problem a bit\n" +
-                        "further?");
-        responseMap.put("windows", 
-                        "This is a known bug to do with the Windows operating system. Please\n" +
-                        "report it to Microsoft. There is nothing we can do about this.");
-        responseMap.put("macintosh", 
-                        "This is a known bug to do with the Mac operating system. Please\n" +
-                        "report it to Apple. There is nothing we can do about this.");
-        responseMap.put("expensive", 
-                        "The cost of our product is quite competitive. Have you looked around\n" +
-                        "and really compared our features?");
-        responseMap.put("installation", 
-                        "The installation is really quite straight forward. We have tons of\n" +
-                        "wizards that do all the work for you. Have you read the installation\n" +
-                        "instructions?");
-        responseMap.put("memory", 
-                        "If you read the system requirements carefully, you will see that the\n" +
-                        "specified memory requirements are 1.5 giga byte. You really should\n" +
-                        "upgrade your memory. Anything else you want to know?");
-        responseMap.put("linux", 
-                        "We take Linux support very seriously. But there are some problems.\n" +
-                        "Most have to do with incompatible glibc versions. Can you be a bit\n" +
-                        "more precise?");
-        responseMap.put("bluej", 
-                        "Ahhh, BlueJ, yes. We tried to buy out those guys long ago, but\n" +
-                        "they simply won't sell... Stubborn people they are. Nothing we can\n" +
-                        "do about it, I'm afraid.");
+    private void fillResponseMap() {
+        Charset charset = StandardCharsets.UTF_8;
+        Path path = Paths.get(FILE_OF_RESPONSES);
+
+        try (BufferedReader reader = Files.newBufferedReader(path, charset)) {
+            String[] currentKeys = null;
+            StringBuilder currentResponse = new StringBuilder();
+            String line;
+
+            while ((line = reader.readLine()) != null) {
+                if (line.trim().isEmpty()) {
+                    addKeysToMap(currentKeys, currentResponse);
+                    currentKeys = null;
+                    currentResponse.setLength(0);
+                } else if (currentKeys == null) {
+                    currentKeys = line.split(",");
+                } else {
+                    if (currentResponse.length() > 0) {
+                        currentResponse.append("\n");
+                    }
+                    currentResponse.append(line);
+                }
+            }
+
+            addKeysToMap(currentKeys, currentResponse);
+        } catch (FileNotFoundException e) {
+            System.err.println("Unable to open " + FILE_OF_RESPONSES);
+        } catch (IOException e) {
+            System.err.println("A problem was encountered reading " + FILE_OF_RESPONSES);
+        }
+    }
+
+    private void addKeysToMap(String[] keys, StringBuilder response) {
+        if (keys != null && response.length() > 0) {
+            String responseText = response.toString();
+            for (String key : keys) {
+                String cleanedKey = key.trim().toLowerCase();
+                if (!cleanedKey.isEmpty()) {
+                    responseMap.put(cleanedKey, responseText);
+                }
+            }
+        }
     }
 
     /**
@@ -124,10 +116,33 @@ public class Responder
         Charset charset = Charset.forName("US-ASCII");
         Path path = Paths.get(FILE_OF_DEFAULT_RESPONSES);
         try (BufferedReader reader = Files.newBufferedReader(path, charset)) {
-            String response = reader.readLine();
-            while(response != null) {
-                defaultResponses.add(response);
-                response = reader.readLine();
+            StringBuilder currentResponse = new StringBuilder();
+            String line;
+            int lineNumber = 0;
+            int consecutiveBlankLines = 0;
+            while ((line = reader.readLine()) != null) {
+                lineNumber++;
+                if (line.trim().isEmpty()) {
+                    consecutiveBlankLines++;
+                    if (currentResponse.length() > 0) {
+                        defaultResponses.add(currentResponse.toString());
+                        currentResponse.setLength(0);
+                    }
+                    try {
+                        checkBlankLines(consecutiveBlankLines, lineNumber);
+                    } catch (BlankLineFormatException e) {
+                        System.err.println("Warning: " + e.getMessage());
+                    }
+                } else {
+                    consecutiveBlankLines = 0;
+                    if (currentResponse.length() > 0) {
+                        currentResponse.append("\n");
+                    }
+                    currentResponse.append(line);
+                }
+            }
+            if (currentResponse.length() > 0) {
+                defaultResponses.add(currentResponse.toString());
             }
         }
         catch(FileNotFoundException e) {
@@ -135,11 +150,18 @@ public class Responder
         }
         catch(IOException e) {
             System.err.println("A problem was encountered reading " +
-                               FILE_OF_DEFAULT_RESPONSES);
+                FILE_OF_DEFAULT_RESPONSES);
         }
         // Make sure we have at least one response.
-        if(defaultResponses.size() == 0) {
+        if (defaultResponses.isEmpty()) {
             defaultResponses.add("Could you elaborate on that?");
+        }
+    }
+
+    private void checkBlankLines(int consecutiveBlankLines, int lineNumber)
+    throws BlankLineFormatException {
+        if (consecutiveBlankLines >= 2) {
+            throw new BlankLineFormatException(lineNumber);
         }
     }
 
